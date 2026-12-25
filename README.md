@@ -30,6 +30,7 @@ python3 ball subprojects/compiler/bounce.rill --native /tmp/rill subprojects/edi
 - Ctrl-S: save; Ctrl-O: open; Ctrl-N: new file; Ctrl-Q: quit (asks to save)
 - Ctrl-F: find; Ctrl-G: go to line; Ctrl-L: redraw
 - Menus in the top bar; `^` means Ctrl
+- Syntax highlighting for `.rill`, `.rillh`, and `.rillgov` files
 
 ## Files
 

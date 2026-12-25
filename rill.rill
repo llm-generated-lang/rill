@@ -87,6 +87,138 @@ def display_slice = fn(text, start, width) =>
       {text: "", col: 0, used: 0}) in
   st.text ++ spaces(max(0, width - st.used))
 
+# ---------------------------------------------------------------------------
+# Syntax highlighting for BALL source files
+# ---------------------------------------------------------------------------
+
+def is_alpha_char = fn(ch) =>
+  let c = ord(ch) in
+  max(max((c >= 65) * (c <= 90), (c >= 97) * (c <= 122)), c == 95)
+
+def is_digit_char = fn(ch) =>
+  let c = ord(ch) in
+  (c >= 48) * (c <= 57)
+
+def is_space_char = fn(ch) =>
+  max(max(ch == " ", ch == "\t"), ch == "\r")
+
+def is_operator_char = fn(ch) =>
+  any(fn(op) => op == ch,
+    ["=", "|", "+", "-", "*", "/", "%", "<", ">", "!", "&", "?"])
+
+def is_keyword_word = fn(word) =>
+  any(fn(k) => k == word,
+    ["def", "let", "in", "fn", "include", "include_path", "governor",
+     "if", "then", "else", "for", "while", "loop", "match", "switch",
+     "return", "true", "false", "and", "or"])
+
+def style_for = fn(kind) =>
+  choose(kind == "comment", "\e[38;5;244m",
+    choose(kind == "string", "\e[38;5;114m",
+      choose(kind == "keyword", "\e[38;5;39m",
+        choose(kind == "number", "\e[38;5;214m",
+          choose(kind == "operator", "\e[38;5;203m", base_style)))))
+
+def flush_segment = fn(st) =>
+  choose(length(st.cur) == 0, st,
+    let kind = choose(st.cur_kind == "ident",
+      choose(is_keyword_word(st.cur), "keyword", "ident"),
+      st.cur_kind) in
+    with({
+      segs: st.segs ++ [{text: st.cur, kind: kind}],
+      cur: "",
+      cur_kind: "plain"
+    }, st))
+
+def push_char = fn(st, ch, kind, mode, escape) =>
+  let same = (length(st.cur) > 0) * (st.cur_kind == kind) in
+  let base = choose(same, st, flush_segment(st)) in
+  with({
+    cur: base.cur ++ ch,
+    cur_kind: kind,
+    mode: mode,
+    escape: escape
+  }, base)
+
+def string_step = fn(st, ch) =>
+  let slash = ch == "\\" in
+  let quote = ch == "\"" in
+  let closing = (1 - st.escape) * quote in
+  let next_escape = (1 - st.escape) * slash in
+  let next_mode = choose(closing, "code", "string") in
+  push_char(st, ch, "string", next_mode, next_escape)
+
+def code_step = fn(st, ch) =>
+  choose(ch == "#",
+    push_char(st, ch, "comment", "comment", 0),
+    choose(ch == "\"",
+      push_char(st, ch, "string", "string", 0),
+      choose(is_alpha_char(ch),
+        push_char(st, ch, "ident", "code", 0),
+        choose(is_digit_char(ch),
+          push_char(st, ch,
+            choose(st.cur_kind == "ident", "ident", "number"),
+            "code", 0),
+          choose((ch == ".") * (st.cur_kind == "number"),
+            push_char(st, ch, "number", "code", 0),
+            choose(is_space_char(ch),
+              push_char(st, ch, "plain", "code", 0),
+              choose(is_operator_char(ch),
+                push_char(st, ch, "operator", "code", 0),
+                push_char(st, ch, "plain", "code", 0))))))))
+
+def token_step = fn(st, ch) =>
+  choose(st.mode == "comment",
+    push_char(st, ch, "comment", "comment", 0),
+    choose(st.mode == "string",
+      string_step(st, ch),
+      code_step(st, ch)))
+
+def tokenize_line = fn(line) =>
+  let st = line
+    |> chars
+    |> foldl(token_step,
+      {segs: [], cur: "", cur_kind: "plain", mode: "code", escape: 0}) in
+  flush_segment(st).segs
+
+def clip_highlight_char = fn(st, ch, kind, start, width) =>
+  let before = st.col in
+  let is_tab = ch == "\t" in
+  let w = choose(is_tab, 4 - (before % 4), char_width(ch)) in
+  let after = before + w in
+  let visible = (w > 0) * (after > start) * (before < start + width) in
+  let whole = visible * (before >= start) * (after <= start + width) in
+  let cells = choose(whole, w,
+    choose(visible, min(w, start + width - max(before, start)), 0)) in
+  let zero = (w == 0) * (before > start) * (before <= start + width) in
+  let piece = choose(whole, choose(is_tab, spaces(w), ch),
+    choose(zero, ch, choose(visible, spaces(cells), ""))) in
+  let show = length(piece) > 0 in
+  let code = choose(show * (st.style != kind), style_for(kind), "") in
+  let next_style = choose(show, kind, st.style) in
+  {
+    text: st.text ++ code ++ piece,
+    col: after,
+    used: st.used + cells,
+    style: next_style
+  }
+
+def highlight_slice = fn(line, start, width) =>
+  let st = tokenize_line(line)
+    |> foldl(fn(st, seg) =>
+      foldl(fn(st, ch) => clip_highlight_char(st, ch, seg.kind, start, width),
+        st, chars(seg.text)),
+      {text: "", col: 0, used: 0, style: ""}) in
+  st.text ++ base_style ++ spaces(max(0, width - st.used))
+
+def ends_with = fn(text, suffix) =>
+  let n = length(suffix) in
+  (length(text) >= n) * (drop(length(text) - n, text) == suffix)
+
+def is_rill_path = fn(path) =>
+  max(max(ends_with(path, ".rill"), ends_with(path, ".rillh")),
+    ends_with(path, ".rillgov"))
+
 def padded = fn(width, text) =>
   let cut = take(max(0, width), text) in
   cut ++ spaces(width - length(cut))
@@ -890,7 +1022,9 @@ def body_raw = fn(st, idx, cols) =>
   let gutter = choose(has_line, gutter_text(st, idx),
     spaces(choose(st.line_numbers, 7, 0))) in
   let text_cols = max(1, cols - length(gutter)) in
-  let shown = display_slice(line, st.left, text_cols) in
+  let shown = choose(is_rill_path(st.path),
+    highlight_slice(line, st.left, text_cols),
+    display_slice(line, st.left, text_cols)) in
   gutter ++ shown
 
 def overlay_popup = fn(st, raw_rows, body_rows, cols) =>
