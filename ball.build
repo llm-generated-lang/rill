@@ -1,0 +1,4 @@
+# Native build targets for Rill.
+# Format: TARGET = SOURCE [bounce options...]
+
+build/rill = rill.rill
