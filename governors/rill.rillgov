@@ -1,0 +1,5 @@
+# rill.rillgov - resource governor for Rill.
+# Limits are accounting limits carried in the program.
+?malloc_limit = 33554432
+?thread_limit = 4
+?hardened = 1

@@ -35,6 +35,8 @@ python3 ball subprojects/compiler/bounce.rill --native /tmp/rill subprojects/edi
 ## Files
 
 - `rill.rill`: editor source and key handling
+- `headers/display.rillh`: display width, syntax highlighting, and text helpers
+- `governors/rill.rillgov`: resource governor for Rill
 
 ## License
 

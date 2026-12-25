@@ -22,250 +22,12 @@
 #   python3 ball subprojects/editor/rill.rill notes.rill
 #   python3 ball subprojects/editor/rill.rill
 
-def choose = fn(flag, yes, no) => at(flag, no, [no, yes])
-
-def base_style = "\e[0m\e[39m\e[49m"
-def bar_style = "\e[0m\e[48;5;237m\e[38;5;255m"
-def popup_style = "\e[0m\e[48;5;250m\e[38;5;25m"
-def select_style = "\e[0m\e[48;5;25m\e[38;5;255m"
-def prompt_style = "\e[0m\e[48;5;250m\e[38;5;25m"
-
-def default_hint = " Code / config / notes    Esc: menu   Ctrl-S: save   Ctrl-F: find"
-
-def spaces = fn(n) => join("", map(fn(ignored) => " ", range(max(0, n))))
-
-def repeat_text = fn(text, n) =>
-  join("", map(fn(ignored) => text, range(max(0, n))))
-
-def char_width = fn(ch) =>
-  let cp = ord(ch) in
-  let zero = ((cp >= 768) * (cp <= 879)
-    + (cp >= 6832) * (cp <= 6911)
-    + (cp >= 7616) * (cp <= 7679)
-    + (cp >= 8203) * (cp <= 8207)
-    + (cp >= 8234) * (cp <= 8238)
-    + (cp >= 8400) * (cp <= 8447)
-    + (cp >= 65024) * (cp <= 65039)
-    + (cp >= 65056) * (cp <= 65071)
-    + (cp >= 65279) * (cp <= 65279)
-    + (cp >= 917760) * (cp <= 917999)) in
-  let wide = ((cp >= 4352) * (cp <= 4447)
-    + (cp >= 9001) * (cp <= 9002)
-    + (cp >= 11904) * (cp <= 12350)
-    + (cp >= 12353) * (cp <= 13311)
-    + (cp >= 13312) * (cp <= 19903)
-    + (cp >= 19968) * (cp <= 40959)
-    + (cp >= 40960) * (cp <= 42191)
-    + (cp >= 44032) * (cp <= 55203)
-    + (cp >= 63744) * (cp <= 64255)
-    + (cp >= 65040) * (cp <= 65049)
-    + (cp >= 65072) * (cp <= 65135)
-    + (cp >= 65280) * (cp <= 65376)
-    + (cp >= 65504) * (cp <= 65510)
-    + (cp >= 110592) * (cp <= 111359)
-    + (cp >= 127488) * (cp <= 127743)
-    + (cp >= 127744) * (cp <= 129791)
-    + (cp >= 131072) * (cp <= 262141)) in
-  choose(zero > 0, 0, choose(wide > 0, 2, 1))
-
-def display_slice = fn(text, start, width) =>
-  let st = text
-    |> chars
-    |> foldl(fn(st, ch) =>
-      let before = st.col in
-      let is_tab = ch == "\t" in
-      let w = choose(is_tab, 4 - (before % 4), char_width(ch)) in
-      let after = before + w in
-      let visible = (w > 0) * (after > start) * (before < start + width) in
-      let whole = visible * (before >= start) * (after <= start + width) in
-      let cells = choose(whole, w,
-        choose(visible, min(w, start + width - max(before, start)), 0)) in
-      let zero = (w == 0) * (before > start) * (before <= start + width) in
-      let piece = choose(whole, choose(is_tab, spaces(w), ch),
-        choose(zero, ch, choose(visible, spaces(cells), ""))) in
-      {text: st.text ++ piece, col: after, used: st.used + cells},
-      {text: "", col: 0, used: 0}) in
-  st.text ++ spaces(max(0, width - st.used))
-
-# ---------------------------------------------------------------------------
-# Syntax highlighting for BALL source files
-# ---------------------------------------------------------------------------
-
-def is_alpha_char = fn(ch) =>
-  let c = ord(ch) in
-  max(max((c >= 65) * (c <= 90), (c >= 97) * (c <= 122)), c == 95)
-
-def is_digit_char = fn(ch) =>
-  let c = ord(ch) in
-  (c >= 48) * (c <= 57)
-
-def is_space_char = fn(ch) =>
-  max(max(ch == " ", ch == "\t"), ch == "\r")
-
-def is_operator_char = fn(ch) =>
-  any(fn(op) => op == ch,
-    ["=", "|", "+", "-", "*", "/", "%", "<", ">", "!", "&", "?"])
-
-def is_keyword_word = fn(word) =>
-  any(fn(k) => k == word,
-    ["def", "let", "in", "fn", "include", "include_path", "governor",
-     "if", "then", "else", "for", "while", "loop", "match", "switch",
-     "return", "true", "false", "and", "or"])
-
-def style_for = fn(kind) =>
-  choose(kind == "comment", "\e[38;5;244m",
-    choose(kind == "string", "\e[38;5;114m",
-      choose(kind == "keyword", "\e[38;5;39m",
-        choose(kind == "number", "\e[38;5;214m",
-          choose(kind == "operator", "\e[38;5;203m", base_style)))))
-
-def flush_segment = fn(st) =>
-  choose(length(st.cur) == 0, st,
-    let kind = choose(st.cur_kind == "ident",
-      choose(is_keyword_word(st.cur), "keyword", "ident"),
-      st.cur_kind) in
-    with({
-      segs: st.segs ++ [{text: st.cur, kind: kind}],
-      cur: "",
-      cur_kind: "plain"
-    }, st))
-
-def push_char = fn(st, ch, kind, mode, escape) =>
-  let same = (length(st.cur) > 0) * (st.cur_kind == kind) in
-  let base = choose(same, st, flush_segment(st)) in
-  with({
-    cur: base.cur ++ ch,
-    cur_kind: kind,
-    mode: mode,
-    escape: escape
-  }, base)
-
-def string_step = fn(st, ch) =>
-  let slash = ch == "\\" in
-  let quote = ch == "\"" in
-  let closing = (1 - st.escape) * quote in
-  let next_escape = (1 - st.escape) * slash in
-  let next_mode = choose(closing, "code", "string") in
-  push_char(st, ch, "string", next_mode, next_escape)
-
-def code_step = fn(st, ch) =>
-  choose(ch == "#",
-    push_char(st, ch, "comment", "comment", 0),
-    choose(ch == "\"",
-      push_char(st, ch, "string", "string", 0),
-      choose(is_alpha_char(ch),
-        push_char(st, ch, "ident", "code", 0),
-        choose(is_digit_char(ch),
-          push_char(st, ch,
-            choose(st.cur_kind == "ident", "ident", "number"),
-            "code", 0),
-          choose((ch == ".") * (st.cur_kind == "number"),
-            push_char(st, ch, "number", "code", 0),
-            choose(is_space_char(ch),
-              push_char(st, ch, "plain", "code", 0),
-              choose(is_operator_char(ch),
-                push_char(st, ch, "operator", "code", 0),
-                push_char(st, ch, "plain", "code", 0))))))))
-
-def token_step = fn(st, ch) =>
-  choose(st.mode == "comment",
-    push_char(st, ch, "comment", "comment", 0),
-    choose(st.mode == "string",
-      string_step(st, ch),
-      code_step(st, ch)))
-
-def tokenize_line = fn(line) =>
-  let st = line
-    |> chars
-    |> foldl(token_step,
-      {segs: [], cur: "", cur_kind: "plain", mode: "code", escape: 0}) in
-  flush_segment(st).segs
-
-def clip_highlight_char = fn(st, ch, kind, start, width) =>
-  let before = st.col in
-  let is_tab = ch == "\t" in
-  let w = choose(is_tab, 4 - (before % 4), char_width(ch)) in
-  let after = before + w in
-  let visible = (w > 0) * (after > start) * (before < start + width) in
-  let whole = visible * (before >= start) * (after <= start + width) in
-  let cells = choose(whole, w,
-    choose(visible, min(w, start + width - max(before, start)), 0)) in
-  let zero = (w == 0) * (before > start) * (before <= start + width) in
-  let piece = choose(whole, choose(is_tab, spaces(w), ch),
-    choose(zero, ch, choose(visible, spaces(cells), ""))) in
-  let show = length(piece) > 0 in
-  let code = choose(show * (st.style != kind), style_for(kind), "") in
-  let next_style = choose(show, kind, st.style) in
-  {
-    text: st.text ++ code ++ piece,
-    col: after,
-    used: st.used + cells,
-    style: next_style
-  }
-
-def highlight_slice = fn(line, start, width) =>
-  let st = tokenize_line(line)
-    |> foldl(fn(st, seg) =>
-      foldl(fn(st, ch) => clip_highlight_char(st, ch, seg.kind, start, width),
-        st, chars(seg.text)),
-      {text: "", col: 0, used: 0, style: ""}) in
-  st.text ++ base_style ++ spaces(max(0, width - st.used))
-
-def ends_with = fn(text, suffix) =>
-  let n = length(suffix) in
-  (length(text) >= n) * (drop(length(text) - n, text) == suffix)
-
-def is_rill_path = fn(path) =>
-  max(max(ends_with(path, ".rill"), ends_with(path, ".rillh")),
-    ends_with(path, ".rillgov"))
-
-def padded = fn(width, text) =>
-  let cut = take(max(0, width), text) in
-  cut ++ spaces(width - length(cut))
-
-def pad_left = fn(width, text) =>
-  let cut = take(max(0, width), text) in
-  spaces(width - length(cut)) ++ cut
-
-def centered = fn(width, text) =>
-  let cut = take(max(0, width), text) in
-  let diff = max(0, width - length(cut)) in
-  let left = (diff - (diff % 2)) / 2 in
-  spaces(left) ++ cut ++ spaces(diff - left)
-
-def onoff = fn(value) => choose(value, "on", "off")
-
-# ---------------------------------------------------------------------------
-# Text display helpers
-# ---------------------------------------------------------------------------
-
-def display_col = fn(text, upto) =>
-  text
-    |> take(upto)
-    |> chars
-    |> foldl(fn(col, ch) =>
-      choose(ch == "\t", col + 4 - (col % 4), col + char_width(ch)), 0)
-
-def is_indent_char = fn(ch) => max(ch == " ", ch == "\t")
-
-def leading_ws = fn(line) =>
-  let st = line
-    |> chars
-    |> foldl(fn(st, ch) =>
-      choose(st.done,
-        st,
-        choose(is_indent_char(ch),
-          {done: 0, text: st.text ++ ch},
-          {done: 1, text: st.text})),
-      {done: 0, text: ""}) in
-  st.text
+?governor = [governors/rill.rillgov]
+?include = [headers/display.rillh]
 
 # ---------------------------------------------------------------------------
 # Editing state helpers
 # ---------------------------------------------------------------------------
-
-def set_line = fn(lines, idx, value) =>
-  take(idx, lines) ++ [value] ++ drop(idx + 1, lines)
 
 def current_line = fn(st) => at(st.row, "", st.lines)
 
@@ -274,11 +36,25 @@ def gutter_width = fn(st) => choose(st.line_numbers, 7, 0)
 def gutter_text = fn(st, idx) =>
   choose(st.line_numbers, pad_left(6, str(idx + 1)) ++ " ", "")
 
-def snapshot = fn(st) =>
-  {lines: st.lines, row: st.row, col: st.col, modified: st.modified}
+def empty_undo = {at: 0, old: [], new_count: 0, row: 0, col: 0, modified: 0}
 
-def push_undo = fn(st) =>
-  with({undo: take(100, [snapshot(st)] ++ st.undo)}, st)
+# Replace old_lines at row with new_lines and record a small undo patch.
+def replace_lines = fn(st, row, old_lines, new_lines, new_row, new_col, modified) =>
+  let entry = {
+    at: row,
+    old: old_lines,
+    new_count: length(new_lines),
+    row: st.row,
+    col: st.col,
+    modified: st.modified
+  } in
+  let base = with({undo: take(100, [entry] ++ st.undo)}, st) in
+  with({
+    lines: take(row, base.lines) ++ new_lines ++ drop(row + length(old_lines), base.lines),
+    row: new_row,
+    col: new_col,
+    modified: modified
+  }, base)
 
 def clean_state = fn(st) =>
   with({message: "", quit_armed: 0, open_armed: 0, new_armed: 0}, st)
@@ -304,67 +80,49 @@ def normal_state = fn(st) =>
 def insert_text = fn(st, text) =>
   let line = current_line(st) in
   let next = take(st.col, line) ++ text ++ drop(st.col, line) in
-  with({
-    lines: set_line(st.lines, st.row, next),
-    col: st.col + length(text),
-    modified: 1
-  }, st)
+  replace_lines(st, st.row, [line], [next], st.row, st.col + length(text), 1)
 
 def newline_auto = fn(st) =>
   let line = current_line(st) in
   let left = take(st.col, line) in
   let right = drop(st.col, line) in
   let indent = choose(st.auto_indent, leading_ws(line), "") in
-  let lines = take(st.row, st.lines)
-    ++ [left, indent ++ right]
-    ++ drop(st.row + 1, st.lines) in
-  with({
-    lines: lines,
-    row: st.row + 1,
-    col: length(indent),
-    modified: 1
-  }, st)
+  replace_lines(st, st.row, [line], [left, indent ++ right],
+    st.row + 1, length(indent), 1)
 
 def backspace = fn(st) =>
   let line = current_line(st) in
   choose(st.col > 0,
-    with({
-      lines: set_line(st.lines, st.row,
-        take(st.col - 1, line) ++ drop(st.col, line)),
-      col: st.col - 1,
-      modified: 1
-    }, st),
+    replace_lines(st, st.row, [line],
+      [take(st.col - 1, line) ++ drop(st.col, line)],
+      st.row, st.col - 1, 1),
     choose(st.row > 0,
       let prev = at(st.row - 1, "", st.lines) in
       let prev_len = length(prev) in
-      let lines = take(st.row - 1, st.lines)
-        ++ [prev ++ line]
-        ++ drop(st.row + 1, st.lines) in
-      with({lines: lines, row: st.row - 1, col: prev_len, modified: 1}, st),
+      replace_lines(st, st.row - 1, [prev, line], [prev ++ line],
+        st.row - 1, prev_len, 1),
       st))
 
 def delete_forward = fn(st) =>
   let line = current_line(st) in
   choose(st.col < length(line),
-    with({
-      lines: set_line(st.lines, st.row,
-        take(st.col, line) ++ drop(st.col + 1, line)),
-      modified: 1
-    }, st),
+    replace_lines(st, st.row, [line],
+      [take(st.col, line) ++ drop(st.col + 1, line)],
+      st.row, st.col, 1),
     choose(st.row < length(st.lines) - 1,
       let next_line = at(st.row + 1, "", st.lines) in
-      let lines = take(st.row, st.lines)
-        ++ [line ++ next_line]
-        ++ drop(st.row + 2, st.lines) in
-      with({lines: lines, modified: 1}, st),
+      replace_lines(st, st.row, [line, next_line], [line ++ next_line],
+        st.row, st.col, 1),
       st))
 
 def delete_line = fn(st) =>
   let count = length(st.lines) in
-  let rest = choose(count == 1, [""],
-    take(st.row, st.lines) ++ drop(st.row + 1, st.lines)) in
-  let row = min(st.row, length(rest) - 1) in
-  with({lines: rest, row: row, col: 0, modified: 1}, st)
+  let line = current_line(st) in
+  choose(count == 1,
+    replace_lines(st, 0, [line], [""], 0, 0, 1),
+    choose(st.row < count - 1,
+      replace_lines(st, st.row, [line], [], st.row, 0, 1),
+      replace_lines(st, st.row, [line], [], st.row - 1, 0, 1)))
 
 def move_left = fn(st) =>
   let line = current_line(st) in
@@ -400,34 +158,40 @@ def tab_text = fn(st) =>
     "\t")
 
 def edit_key = fn(st, key, page_rows) =>
-  choose(key == "up", move_up(st, 1),
-    choose(key == "down", move_down(st, 1),
-      choose(key == "left", move_left(st),
-        choose(key == "right", move_right(st),
-          choose(key == "pageup", move_up(st, max(1, page_rows)),
-            choose(key == "pagedown", move_down(st, max(1, page_rows)),
-              choose(key == "home", move_home(st),
-                choose(key == "end", move_end(st),
-                  choose(key == "enter", newline_auto(push_undo(st)),
-                    choose(key == "backspace", backspace(push_undo(st)),
-                      choose(key == "delete", delete_forward(push_undo(st)),
-                        choose(key == "tab", insert_text(push_undo(st), tab_text(st)),
-                          choose(length(key) == 1,
-                            insert_text(push_undo(st), key),
-                            st)))))))))))))
-
-# ---------------------------------------------------------------------------
-# Search, replace, and undo
-# ---------------------------------------------------------------------------
+  let idx = choose(key == "up", 0,
+    choose(key == "down", 1,
+      choose(key == "left", 2,
+        choose(key == "right", 3,
+          choose(key == "pageup", 4,
+            choose(key == "pagedown", 5,
+              choose(key == "home", 6,
+                choose(key == "end", 7,
+                  choose(key == "enter", 8,
+                    choose(key == "backspace", 9,
+                      choose(key == "delete", 10,
+                        choose(key == "tab", 11,
+                          choose(length(key) == 1, 12, 13))))))))))))) in
+  at(idx, fn(ignored) => st, [
+    fn(ignored) => move_up(st, 1),
+    fn(ignored) => move_down(st, 1),
+    fn(ignored) => move_left(st),
+    fn(ignored) => move_right(st),
+    fn(ignored) => move_up(st, max(1, page_rows)),
+    fn(ignored) => move_down(st, max(1, page_rows)),
+    fn(ignored) => move_home(st),
+    fn(ignored) => move_end(st),
+    fn(ignored) => newline_auto(st),
+    fn(ignored) => backspace(st),
+    fn(ignored) => delete_forward(st),
+    fn(ignored) => insert_text(st, tab_text(st)),
+    fn(ignored) => insert_text(st, key),
+    fn(ignored) => st
+  ])(1)
 
 def find_index = fn(text, needle) =>
   let n = length(needle) in
-  let count = length(text) - n + 1 in
-  choose(n == 0, -1,
-    foldl(fn(found, i) =>
-      choose(found >= 0, found,
-        choose(take(n, drop(i, text)) == needle, i, -1)),
-      -1, range(max(0, count))))
+  let parts = split(needle, text) in
+  choose((n > 0) * (length(parts) > 1), length(first("", parts)), -1)
 
 def find_in_lines = fn(lines, needle, start_row, start_col) =>
   let count = length(lines) in
@@ -471,16 +235,10 @@ def replace_all_state = fn(st, old, new) =>
     let r = replace_all_lines(st.lines, old, new) in
     choose(r.count == 0,
       with({message: "No matches: " ++ old}, st),
-      let base = push_undo(st) in
       let row = min(st.row, length(r.lines) - 1) in
       let col = min(st.col, length(at(row, "", r.lines))) in
-      with({
-        lines: r.lines,
-        row: row,
-        col: col,
-        modified: 1,
-        message: "Replaced " ++ str(r.count) ++ " match(es)"
-      }, base)))
+      let base = replace_lines(st, 0, st.lines, r.lines, row, col, 1) in
+      with({message: "Replaced " ++ str(r.count) ++ " match(es)"}, base)))
 
 # ---------------------------------------------------------------------------
 # Key actions: return {state, save, path} without doing I/O
@@ -495,55 +253,39 @@ def copy_line_action = fn(st) =>
 def cut_line_action = fn(st) =>
   let clean = clean_state(st) in
   let line = current_line(clean) in
-  let base = push_undo(clean) in
-  let cut = delete_line(base) in
+  let cut = delete_line(clean) in
   action(with({
-    lines: cut.lines,
-    row: cut.row,
-    col: 0,
-    modified: 1,
     clipboard: line,
     message: "Line cut"
-  }, base))
+  }, cut))
 
 def delete_line_action = fn(st) =>
   let clean = clean_state(st) in
-  let base = push_undo(clean) in
-  let cut = delete_line(base) in
-  action(with({
-    lines: cut.lines,
-    row: cut.row,
-    col: 0,
-    modified: 1,
-    message: "Line deleted"
-  }, base))
+  let cut = delete_line(clean) in
+  action(with({message: "Line deleted"}, cut))
 
 def paste_action = fn(st) =>
   let clean = clean_state(st) in
   choose(length(clean.clipboard) == 0,
     action(with({message: "Clipboard is empty"}, clean)),
-    let base = push_undo(clean) in
-    let parts = split("\n", base.clipboard) in
-    let row = min(base.row + 1, length(base.lines)) in
-    let lines = take(row, base.lines) ++ parts ++ drop(row, base.lines) in
-    action(with({
-      lines: lines,
-      row: row,
-      col: 0,
-      modified: 1,
-      message: "Pasted"
-    }, base)))
+    let parts = split("\n", clean.clipboard) in
+    let row = min(clean.row + 1, length(clean.lines)) in
+    let pasted = replace_lines(clean, row, [], parts, row, 0, 1) in
+    action(with({message: "Pasted"}, pasted)))
 
 def undo_action = fn(st) =>
   let clean = clean_state(st) in
   choose(length(clean.undo) == 0,
     action(with({message: "Nothing to undo"}, clean)),
-    let snap = at(0, snapshot(clean), clean.undo) in
+    let e = at(0, empty_undo, clean.undo) in
+    let lines = take(e.at, clean.lines)
+      ++ e.old
+      ++ drop(e.at + e.new_count, clean.lines) in
     action(with({
-      lines: snap.lines,
-      row: snap.row,
-      col: snap.col,
-      modified: snap.modified,
+      lines: lines,
+      row: e.row,
+      col: e.col,
+      modified: e.modified,
       undo: drop(1, clean.undo),
       message: "Undo"
     }, clean)))
@@ -608,7 +350,8 @@ def load_buffer = fn(st, path) =>
     quit_armed: 0,
     open_armed: 0,
     new_armed: 0,
-    quit_after_save: 0
+    quit_after_save: 0,
+    cache: empty_dict
   }, st)
 
 def save_path_action = fn(st, target) =>
@@ -646,13 +389,16 @@ def quit_action = fn(st) =>
 
 def confirm_quit_action = fn(st, key) =>
   let clean = normal_state(st) in
-  choose(max(key == "y", key == "Y"),
-    action(with({quit_after_save: 1}, start_prompt(clean, "save_as", clean.path))),
-    choose(max(key == "n", key == "N"),
-      action(with({done: 1}, clean)),
-      choose(max(key == "escape", max(key == "ctrl-c", key == "ctrl-q")),
-        action(with({message: "Quit cancelled"}, clean)),
-        action(st))))
+  let idx = choose(max(key == "y", key == "Y"), 0,
+    choose(max(key == "n", key == "N"), 1,
+      choose(max(key == "escape", max(key == "ctrl-c", key == "ctrl-q")), 2, 3))) in
+  at(idx, fn(ignored) => action(st), [
+    fn(ignored) => action(with({quit_after_save: 1},
+      start_prompt(clean, "save_as", clean.path))),
+    fn(ignored) => action(with({done: 1}, clean)),
+    fn(ignored) => action(with({message: "Quit cancelled"}, clean)),
+    fn(ignored) => action(st)
+  ])(1)
 
 def open_request = fn(st) =>
   let clean = clean_state(st) in
@@ -716,11 +462,14 @@ def enter_save = fn(st, target) =>
     save_path_action(st, target))
 
 def enter_search = fn(st, target) =>
-  choose(length(target) == 0,
-    cancel_prompt(st, "Search cancelled"),
-    let clean = prompt_done(st) in
-    let from_col = choose(target == clean.search, clean.col + 1, clean.col) in
-    action(find_next_state(clean, target, from_col)))
+  let idx = choose(length(target) == 0, 1, 0) in
+  at(idx, fn(ignored) => cancel_prompt(st, "Search cancelled"), [
+    fn(ignored) =>
+      let clean = prompt_done(st) in
+      let from_col = choose(target == clean.search, clean.col + 1, clean.col) in
+      action(find_next_state(clean, target, from_col)),
+    fn(ignored) => cancel_prompt(st, "Search cancelled")
+  ])(1)
 
 def enter_replace_old = fn(st, target) =>
   choose(length(target) == 0,
@@ -747,62 +496,75 @@ def prompt_enter = fn(st) =>
   let kind = st.prompt_kind in
   let text = st.prompt in
   let target = trim(text) in
-  choose(kind == "open", enter_open(st, target),
-    choose(kind == "save", enter_save(st, target),
-      choose(kind == "save_as", enter_save(st, target),
-        choose(kind == "search", enter_search(st, target),
-          choose(kind == "replace_old", enter_replace_old(st, target),
-            choose(kind == "replace_with", enter_replace_with(st, text),
-              choose(kind == "goto", enter_goto(st, target),
-                action(cancel_prompt(st, "")))))))))
+  let idx = choose(kind == "open", 0,
+    choose(kind == "save", 1,
+      choose(kind == "save_as", 2,
+        choose(kind == "search", 3,
+          choose(kind == "replace_old", 4,
+            choose(kind == "replace_with", 5,
+              choose(kind == "goto", 6, 7))))))) in
+  at(idx, fn(ignored) => action(cancel_prompt(st, "")), [
+    fn(ignored) => enter_open(st, target),
+    fn(ignored) => enter_save(st, target),
+    fn(ignored) => enter_save(st, target),
+    fn(ignored) => enter_search(st, target),
+    fn(ignored) => enter_replace_old(st, target),
+    fn(ignored) => enter_replace_with(st, text),
+    fn(ignored) => enter_goto(st, target),
+    fn(ignored) => action(cancel_prompt(st, ""))
+  ])(1)
 
 def prompt_action = fn(st, key) =>
-  choose(key == "enter",
-    prompt_enter(st),
-    choose(max(key == "escape", max(key == "ctrl-c", key == "ctrl-q")),
-      cancel_prompt(st, "Cancelled"),
-      choose(key == "backspace",
-        action(with({prompt: take(max(0, length(st.prompt) - 1), st.prompt)}, st)),
-        choose(key == "tab",
-          action(with({prompt: st.prompt ++ "\t"}, st)),
-          choose(length(key) == 1,
-            action(with({prompt: st.prompt ++ key}, st)),
-            action(st))))))
+  let idx = choose(key == "enter", 0,
+    choose(max(key == "escape", max(key == "ctrl-c", key == "ctrl-q")), 1,
+      choose(key == "backspace", 2,
+        choose(key == "tab", 3,
+          choose(length(key) == 1, 4, 5))))) in
+  at(idx, fn(ignored) => action(st), [
+    fn(ignored) => prompt_enter(st),
+    fn(ignored) => cancel_prompt(st, "Cancelled"),
+    fn(ignored) => action(with({prompt: take(max(0, length(st.prompt) - 1), st.prompt)}, st)),
+    fn(ignored) => action(with({prompt: st.prompt ++ "\t"}, st)),
+    fn(ignored) => action(with({prompt: st.prompt ++ key}, st)),
+    fn(ignored) => action(st)
+  ])(1)
 
 def normal_action = fn(st, key, rows, cols) =>
   let clean = clean_state(st) in
   let page = max(1, rows - 5) in
-  choose(key == "escape",
-    action(with({
-      mode: "menu",
-      menu: "main",
-      menu_sel: 0,
-      message: "",
-      quit_armed: 0,
-      open_armed: 0,
-      new_armed: 0
-    }, clean)),
-    choose(key == "ctrl-q", quit_action(st),
-      choose(key == "ctrl-s", save_action(clean),
-        choose(key == "ctrl-o", open_request(st),
-          choose(key == "ctrl-n", new_request(st),
-            choose(key == "ctrl-f",
-              action(start_prompt(clean, "search", "")),
-              choose(key == "ctrl-r",
-                action(start_prompt(clean, "replace_old", "")),
-                choose(key == "ctrl-g",
-                  action(start_prompt(clean, "goto", "")),
-                  choose(key == "ctrl-z", undo_action(clean),
-                    choose(key == "ctrl-x", cut_line_action(clean),
-                      choose(key == "ctrl-k", cut_line_action(clean),
-                        choose(key == "ctrl-c", copy_line_action(clean),
-                          choose(key == "ctrl-v", paste_action(clean),
-                            choose(key == "ctrl-l", action(with({message: ""}, clean)),
-                              action(edit_key(clean, key, page))))))))))))))))
-
-# ---------------------------------------------------------------------------
-# Popup menus
-# ---------------------------------------------------------------------------
+  let idx = choose(key == "escape", 0,
+    choose(key == "ctrl-q", 1,
+      choose(key == "ctrl-s", 2,
+        choose(key == "ctrl-o", 3,
+          choose(key == "ctrl-n", 4,
+            choose(key == "ctrl-f", 5,
+              choose(key == "ctrl-r", 6,
+                choose(key == "ctrl-g", 7,
+                  choose(key == "ctrl-z", 8,
+                    choose(key == "ctrl-x", 9,
+                      choose(key == "ctrl-k", 10,
+                        choose(key == "ctrl-c", 11,
+                          choose(key == "ctrl-v", 12,
+                            choose(key == "ctrl-l", 13, 14)))))))))))))) in
+  at(idx, fn(ignored) => action(edit_key(clean, key, page)), [
+    fn(ignored) => action(with({
+      mode: "menu", menu: "main", menu_sel: 0, message: "",
+      quit_armed: 0, open_armed: 0, new_armed: 0}, clean)),
+    fn(ignored) => quit_action(st),
+    fn(ignored) => save_action(clean),
+    fn(ignored) => open_request(st),
+    fn(ignored) => new_request(st),
+    fn(ignored) => action(start_prompt(clean, "search", "")),
+    fn(ignored) => action(start_prompt(clean, "replace_old", "")),
+    fn(ignored) => action(start_prompt(clean, "goto", "")),
+    fn(ignored) => undo_action(clean),
+    fn(ignored) => cut_line_action(clean),
+    fn(ignored) => cut_line_action(clean),
+    fn(ignored) => copy_line_action(clean),
+    fn(ignored) => paste_action(clean),
+    fn(ignored) => action(with({message: ""}, clean)),
+    fn(ignored) => action(edit_key(clean, key, page))
+  ])(1)
 
 def menu_title = fn(st) =>
   choose(st.menu == "main", "main menu",
@@ -882,47 +644,83 @@ def toggle_setting = fn(st, which) =>
 
 def menu_main_action = fn(st, key) =>
   let closed = normal_state(st) in
-  choose(key == "a", action(with({menu: "edit", menu_sel: 0}, st)),
-    choose(key == "b", action(with({menu: "file", menu_sel: 0}, st)),
-      choose(key == "c", action(with({menu: "search", menu_sel: 0}, st)),
-        choose(key == "d", action(with({menu: "settings", menu_sel: 0}, st)),
-          choose(key == "e", action(with({menu: "help", menu_sel: 0}, st)),
-            choose(key == "f", quit_action(closed), action(st)))))))
+  let idx = choose(key == "a", 0,
+    choose(key == "b", 1,
+      choose(key == "c", 2,
+        choose(key == "d", 3,
+          choose(key == "e", 4,
+            choose(key == "f", 5, 6)))))) in
+  at(idx, fn(ignored) => action(st), [
+    fn(ignored) => action(with({menu: "edit", menu_sel: 0}, st)),
+    fn(ignored) => action(with({menu: "file", menu_sel: 0}, st)),
+    fn(ignored) => action(with({menu: "search", menu_sel: 0}, st)),
+    fn(ignored) => action(with({menu: "settings", menu_sel: 0}, st)),
+    fn(ignored) => action(with({menu: "help", menu_sel: 0}, st)),
+    fn(ignored) => quit_action(closed),
+    fn(ignored) => action(st)
+  ])(1)
 
 def menu_edit_action = fn(st, key) =>
   let closed = normal_state(st) in
-  choose(key == "a", undo_action(closed),
-    choose(key == "b", cut_line_action(closed),
-      choose(key == "c", copy_line_action(closed),
-        choose(key == "d", paste_action(closed),
-          choose(key == "e", delete_line_action(closed), action(st))))))
+  let idx = choose(key == "a", 0,
+    choose(key == "b", 1,
+      choose(key == "c", 2,
+        choose(key == "d", 3,
+          choose(key == "e", 4, 5))))) in
+  at(idx, fn(ignored) => action(st), [
+    fn(ignored) => undo_action(closed),
+    fn(ignored) => cut_line_action(closed),
+    fn(ignored) => copy_line_action(closed),
+    fn(ignored) => paste_action(closed),
+    fn(ignored) => delete_line_action(closed),
+    fn(ignored) => action(st)
+  ])(1)
 
 def menu_file_action = fn(st, key) =>
   let closed = normal_state(st) in
-  choose(key == "a", open_request(closed),
-    choose(key == "b", save_action(closed),
-      choose(key == "c",
-        action(start_prompt(closed, "save_as", closed.path)),
-        choose(key == "d", new_request(closed),
-          choose(key == "e", quit_action(closed), action(st))))))
+  let idx = choose(key == "a", 0,
+    choose(key == "b", 1,
+      choose(key == "c", 2,
+        choose(key == "d", 3,
+          choose(key == "e", 4, 5))))) in
+  at(idx, fn(ignored) => action(st), [
+    fn(ignored) => open_request(closed),
+    fn(ignored) => save_action(closed),
+    fn(ignored) => action(start_prompt(closed, "save_as", closed.path)),
+    fn(ignored) => new_request(closed),
+    fn(ignored) => quit_action(closed),
+    fn(ignored) => action(st)
+  ])(1)
 
 def menu_search_action = fn(st, key) =>
   let closed = normal_state(st) in
-  choose(key == "a", action(start_prompt(closed, "search", "")),
-    choose(key == "b",
-      choose(length(closed.search) == 0,
-        action(with({message: "No search text yet"}, closed)),
-        action(find_next_state(closed, closed.search, closed.col + 1))),
-      choose(key == "c",
-        action(start_prompt(closed, "replace_old", "")),
-        action(st))))
+  let idx = choose(key == "a", 0,
+    choose(key == "b", 1,
+      choose(key == "c", 2, 3))) in
+  at(idx, fn(ignored) => action(st), [
+    fn(ignored) => action(start_prompt(closed, "search", "")),
+    fn(ignored) =>
+      at(choose(length(closed.search) == 0, 1, 0),
+        fn(ignored) => action(with({message: "No search text yet"}, closed)),
+        [
+          fn(ignored) => action(find_next_state(closed, closed.search, closed.col + 1)),
+          fn(ignored) => action(with({message: "No search text yet"}, closed))
+        ])(1),
+    fn(ignored) => action(start_prompt(closed, "replace_old", "")),
+    fn(ignored) => action(st)
+  ])(1)
 
 def menu_settings_action = fn(st, key) =>
   let closed = normal_state(st) in
-  choose(key == "a", action(toggle_setting(closed, "tab_spaces")),
-    choose(key == "b", action(toggle_setting(closed, "auto_indent")),
-      choose(key == "c", action(toggle_setting(closed, "line_numbers")),
-        action(st))))
+  let idx = choose(key == "a", 0,
+    choose(key == "b", 1,
+      choose(key == "c", 2, 3))) in
+  at(idx, fn(ignored) => action(st), [
+    fn(ignored) => action(toggle_setting(closed, "tab_spaces")),
+    fn(ignored) => action(toggle_setting(closed, "auto_indent")),
+    fn(ignored) => action(toggle_setting(closed, "line_numbers")),
+    fn(ignored) => action(st)
+  ])(1)
 
 def menu_count = fn(st) => length(menu_lines(st))
 
@@ -957,35 +755,40 @@ def menu_right_action = fn(st) =>
 
 def menu_activate = fn(st, idx) =>
   let key = menu_letter(idx) in
-  choose(st.menu == "main", menu_main_action(st, key),
-    choose(st.menu == "edit", menu_edit_action(st, key),
-      choose(st.menu == "file", menu_file_action(st, key),
-        choose(st.menu == "search", menu_search_action(st, key),
-          choose(st.menu == "settings", menu_settings_action(st, key),
-            action(st))))))
+  let which = choose(st.menu == "main", 0,
+    choose(st.menu == "edit", 1,
+      choose(st.menu == "file", 2,
+        choose(st.menu == "search", 3,
+          choose(st.menu == "settings", 4, 5))))) in
+  at(which, fn(ignored) => action(st), [
+    fn(ignored) => menu_main_action(st, key),
+    fn(ignored) => menu_edit_action(st, key),
+    fn(ignored) => menu_file_action(st, key),
+    fn(ignored) => menu_search_action(st, key),
+    fn(ignored) => menu_settings_action(st, key),
+    fn(ignored) => action(st)
+  ])(1)
 
 def menu_action = fn(st, key) =>
   let closed = normal_state(st) in
   let n = menu_count(st) in
-  choose(max(key == "escape", key == "ctrl-c"), action(closed),
-    choose(st.menu == "help", action(closed),
-      choose(key == "up",
-        action(with({menu_sel: choose(st.menu_sel <= 0, n - 1, st.menu_sel - 1)}, st)),
-        choose(key == "down",
-          action(with({menu_sel: choose(st.menu_sel >= n - 1, 0, st.menu_sel + 1)}, st)),
-          choose(key == "left", menu_left_action(st, closed),
-            choose(key == "right", menu_right_action(st),
-              choose(key == "enter", menu_activate(st, st.menu_sel),
-                choose(st.menu == "main", menu_main_action(st, key),
-                  choose(st.menu == "edit", menu_edit_action(st, key),
-                    choose(st.menu == "file", menu_file_action(st, key),
-                      choose(st.menu == "search", menu_search_action(st, key),
-                        choose(st.menu == "settings", menu_settings_action(st, key),
-                          action(st)))))))))))))
-
-# ---------------------------------------------------------------------------
-# Rendering
-# ---------------------------------------------------------------------------
+  let idx = choose(max(key == "escape", key == "ctrl-c"), 0,
+    choose(st.menu == "help", 1,
+      choose(key == "up", 2,
+        choose(key == "down", 3,
+          choose(key == "left", 4,
+            choose(key == "right", 5,
+              choose(key == "enter", 6, 7))))))) in
+  at(idx, fn(ignored) => action(st), [
+    fn(ignored) => action(closed),
+    fn(ignored) => action(closed),
+    fn(ignored) => action(with({menu_sel: choose(st.menu_sel <= 0, n - 1, st.menu_sel - 1)}, st)),
+    fn(ignored) => action(with({menu_sel: choose(st.menu_sel >= n - 1, 0, st.menu_sel + 1)}, st)),
+    fn(ignored) => menu_left_action(st, closed),
+    fn(ignored) => menu_right_action(st),
+    fn(ignored) => menu_activate(st, st.menu_sel),
+    fn(ignored) => menu_activate(st, st.menu_sel)
+  ])(1)
 
 def status_text = fn(st) =>
   let name = choose(st.path == "", "[No File]", st.path) in
@@ -1016,15 +819,38 @@ def adjust_view = fn(st, rows, cols) =>
   let left = max(0, l2) in
   with({top: top, left: left}, st)
 
-def body_raw = fn(st, idx, cols) =>
+def cache_prefix = fn(st, cols) =>
+  let gw = gutter_width(st) in
+  let text_cols = max(1, cols - gw) in
+  let styled = is_rill_path(st.path) in
+  str(st.left) ++ ":" ++ str(text_cols) ++ ":" ++ choose(styled, "r", "p") ++ ":"
+
+def prepare_cache = fn(st, rows, cols) =>
+  let body_rows = max(1, rows - 5) in
+  let prefix = cache_prefix(st, cols) in
+  let styled = is_rill_path(st.path) in
+  let text_cols = max(1, cols - gutter_width(st)) in
+  foldl(fn(s, idx) =>
+    let line = at(idx, "", s.lines) in
+    let key = prefix ++ line in
+    at(has(key, s.cache), s, [
+      fn(ignored) =>
+        let info = highlight_slice(line, s.left, text_cols, styled) in
+        let base = choose(length(s.cache) >= 256, empty_dict, s.cache) in
+        with({cache: put(key, info, base)}, s),
+      fn(ignored) => s
+    ])(1),
+    st, range(body_rows))
+
+def body_raw = fn(st, idx, cols, styled) =>
   let has_line = idx < length(st.lines) in
   let line = at(idx, "", st.lines) in
   let gutter = choose(has_line, gutter_text(st, idx),
     spaces(choose(st.line_numbers, 7, 0))) in
   let text_cols = max(1, cols - length(gutter)) in
-  let shown = choose(is_rill_path(st.path),
-    highlight_slice(line, st.left, text_cols),
-    display_slice(line, st.left, text_cols)) in
+  let key = str(st.left) ++ ":" ++ str(text_cols) ++ ":" ++
+    choose(styled, "r", "p") ++ ":" ++ line in
+  let shown = get(key, "", st.cache) in
   gutter ++ shown
 
 def overlay_popup = fn(st, raw_rows, body_rows, cols) =>
@@ -1065,7 +891,8 @@ def render = fn(st, rows, cols) =>
   let bar1 = padded(cols, " Esc menu   ^S save  ^O open   ^N new    ^F find   ^R replace  ^G goto") in
   let bar2 = padded(cols, " ^Z undo    ^X cut   ^C copy   ^V paste  ^K cut    ^L redraw   ^Q quit") in
   let rule = padded(cols, " ^ = Ctrl key ---- access HELP through menu " ++ repeat_text("-", cols)) in
-  let raw_rows = map(fn(idx) => body_raw(st, st.top + idx, cols), range(body_rows)) in
+  let styled = is_rill_path(st.path) in
+  let raw_rows = map(fn(idx) => body_raw(st, st.top + idx, cols, styled), range(body_rows)) in
   let fitted = choose(st.mode == "menu",
     overlay_popup(st, raw_rows, body_rows, cols),
     raw_rows) in
@@ -1087,38 +914,48 @@ def render = fn(st, rows, cols) =>
 # ---------------------------------------------------------------------------
 
 def key_action = fn(st, key, rows, cols) =>
-  choose(key == "resize", action(st),
-    choose(st.mode == "menu", menu_action(st, key),
-      choose(st.mode == "confirm_quit", confirm_quit_action(st, key),
-        choose(st.mode == "prompt", prompt_action(st, key),
-          normal_action(st, key, rows, cols)))))
+  let idx = choose(key == "resize", 0,
+    choose(st.mode == "menu", 1,
+      choose(st.mode == "confirm_quit", 2,
+        choose(st.mode == "prompt", 3, 4)))) in
+  at(idx, fn(ignored) => action(st), [
+    fn(ignored) => action(st),
+    fn(ignored) => menu_action(st, key),
+    fn(ignored) => confirm_quit_action(st, key),
+    fn(ignored) => prompt_action(st, key),
+    fn(ignored) => normal_action(st, key, rows, cols)
+  ])(1)
 
 def step = fn(st) =>
   let size = term_size(1) in
   let rows = at(0, 24, size) in
   let cols = at(1, 80, size) in
   let shown = adjust_view(st, rows, cols) in
-  let frame = render(shown, rows, cols) in
+  let prepared = prepare_cache(shown, rows, cols) in
+  let frame = render(prepared, rows, cols) in
   let painted = io_stdout(1 - shown.done, frame) in
   let key = term_key(1 - shown.done) in
-  let act = key_action(shown, key, rows, cols) in
-  let text = join("\n", act.state.lines) in
-  let save_ok = io_write_text(act.save, act.path, text) in
-  let next = choose(act.save,
-    choose(save_ok,
-      with({
-        modified: 0,
-        message: "Saved " ++ act.path,
-        done: choose(act.state.quit_after_save, 1, act.state.done),
-        quit_after_save: 0
-      }, act.state),
-      with({message: "Save failed: " ++ act.path, quit_after_save: 0}, act.state)),
-    act.state) in
+  let act = key_action(prepared, key, rows, cols) in
+  let write_ok = at(act.save, 0, [
+    fn(ignored) => 0,
+    fn(ignored) =>
+      let text = join("\n", act.state.lines) in
+      io_write_text(1, act.path, text)
+  ])(1) in
+  let next = at(act.save, act.state, [
+    fn(ignored) => act.state,
+    fn(ignored) =>
+      at(write_ok, with({message: "Save failed: " ++ act.path, quit_after_save: 0}, act.state), [
+        fn(ignored) => with({message: "Save failed: " ++ act.path, quit_after_save: 0}, act.state),
+        fn(ignored) => with({
+          modified: 0,
+          message: "Saved " ++ act.path,
+          done: choose(act.state.quit_after_save, 1, act.state.done),
+          quit_after_save: 0
+        }, act.state)
+      ])(1)
+  ])(1) in
   {done: next.done, state: next}
-
-# ---------------------------------------------------------------------------
-# Start up
-# ---------------------------------------------------------------------------
 
 def initial_state = fn(file_path) =>
   let exists = (file_path != "") * io_exists(file_path) in
@@ -1152,7 +989,8 @@ def initial_state = fn(file_path) =>
     replace_old: "",
     tab_spaces: 0,
     auto_indent: 1,
-    line_numbers: 0
+    line_numbers: 0,
+    cache: empty_dict
   }
 
 def editor_main = fn(cli_args) =>

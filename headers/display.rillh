@@ -1,0 +1,292 @@
+# display.rillh - display width, syntax highlighting, and text display helpers for Rill.
+
+def base_style = "\e[0m\e[39m\e[49m"
+def bar_style = "\e[0m\e[48;5;237m\e[38;5;255m"
+def popup_style = "\e[0m\e[48;5;250m\e[38;5;25m"
+def select_style = "\e[0m\e[48;5;25m\e[38;5;255m"
+def prompt_style = "\e[0m\e[48;5;250m\e[38;5;25m"
+
+def default_hint = " Code / config / notes    Esc: menu   Ctrl-S: save   Ctrl-F: find"
+
+def ones1 = "1"
+def ones2 = ones1 ++ ones1
+def ones4 = ones2 ++ ones2
+def ones8 = ones4 ++ ones4
+def ones16 = ones8 ++ ones8
+def ones32 = ones16 ++ ones16
+def ones64 = ones32 ++ ones32
+def ones128 = ones64 ++ ones64
+def ones256 = ones128 ++ ones128
+def ones512 = ones256 ++ ones256
+def ones1024 = ones512 ++ ones512
+def ones2048 = ones1024 ++ ones1024
+def ones4096 = ones2048 ++ ones2048
+def ones8192 = ones4096 ++ ones4096
+def ones16384 = ones8192 ++ ones8192
+def ones32768 = ones16384 ++ ones16384
+def ones65536 = ones32768 ++ ones32768
+def ones131072 = ones65536 ++ ones65536
+def ones262144 = ones131072 ++ ones131072
+def ones524288 = ones262144 ++ ones262144
+def ones_big = ones524288 ++ ones524288
+
+def zeros1 = "0"
+def zeros2 = zeros1 ++ zeros1
+def zeros4 = zeros2 ++ zeros2
+def zeros8 = zeros4 ++ zeros4
+def zeros16 = zeros8 ++ zeros8
+def zeros32 = zeros16 ++ zeros16
+def zeros64 = zeros32 ++ zeros32
+def zeros128 = zeros64 ++ zeros64
+def zeros256 = zeros128 ++ zeros128
+def zeros_big = zeros256 ++ zeros256
+
+def twos1 = "2"
+def twos2 = twos1 ++ twos1
+def twos4 = twos2 ++ twos2
+def twos8 = twos4 ++ twos4
+def twos16 = twos8 ++ twos8
+def twos32 = twos16 ++ twos16
+def twos64 = twos32 ++ twos32
+def twos128 = twos64 ++ twos64
+def twos256 = twos128 ++ twos128
+def twos512 = twos256 ++ twos256
+def twos1024 = twos512 ++ twos512
+def twos2048 = twos1024 ++ twos1024
+def twos4096 = twos2048 ++ twos2048
+def twos8192 = twos4096 ++ twos4096
+def twos16384 = twos8192 ++ twos8192
+def twos32768 = twos16384 ++ twos16384
+def twos65536 = twos32768 ++ twos32768
+def twos_big = twos65536 ++ twos65536
+
+def space1 = " "
+def space2 = space1 ++ space1
+def space4 = space2 ++ space2
+def space8 = space4 ++ space4
+def space16 = space8 ++ space8
+def space32 = space16 ++ space16
+def space64 = space32 ++ space32
+def space128 = space64 ++ space64
+def space256 = space128 ++ space128
+def space512 = space256 ++ space256
+def space1024 = space512 ++ space512
+def space2048 = space1024 ++ space1024
+def space4096 = space2048 ++ space2048
+def space8192 = space4096 ++ space4096
+def space16384 = space8192 ++ space8192
+def space32768 = space16384 ++ space16384
+def space65536 = space32768 ++ space32768
+def spaces_big = space65536
+
+def spaces = fn(n) => take(max(0, n), spaces_big)
+
+def repeat_text = fn(text, n) =>
+  join("", map(fn(ignored) => text, range(max(0, n))))
+
+# Display width table for code points 0..917999: 0 for combining/mark
+# characters, 2 for wide East Asian characters, 1 for everything else.
+def width_table = join("", [
+  take(768, ones_big),
+  take(112, zeros_big),
+  take(3472, ones_big),
+  take(96, twos_big),
+  take(2384, ones_big),
+  take(80, zeros_big),
+  take(704, ones_big),
+  take(64, zeros_big),
+  take(523, ones_big),
+  take(5, zeros_big),
+  take(26, ones_big),
+  take(5, zeros_big),
+  take(161, ones_big),
+  take(48, zeros_big),
+  take(553, ones_big),
+  take(2, twos_big),
+  take(2901, ones_big),
+  take(447, twos_big),
+  take(2, ones_big),
+  take(7551, twos_big),
+  take(64, ones_big),
+  take(22224, twos_big),
+  take(1840, ones_big),
+  take(11172, twos_big),
+  take(8540, ones_big),
+  take(512, twos_big),
+  take(768, ones_big),
+  take(16, zeros_big),
+  take(10, twos_big),
+  take(6, ones_big),
+  take(16, zeros_big),
+  take(64, twos_big),
+  take(143, ones_big),
+  take(1, zeros_big),
+  take(97, twos_big),
+  take(127, ones_big),
+  take(7, twos_big),
+  take(45081, ones_big),
+  take(768, twos_big),
+  take(16128, ones_big),
+  take(2304, twos_big),
+  take(1280, ones_big),
+  take(131070, twos_big),
+  take(655618, ones_big),
+  take(240, zeros_big)
+])
+
+def char_width = fn(ch) =>
+  ord(at(ord(ch), "1", width_table)) - 48
+
+# Character classes for ASCII: 0 plain, 1 alpha, 2 digit, 3 operator,
+# 4 quote, 5 hash, 6 space, 7 dot.
+def op_codes = [33, 37, 38, 42, 43, 45, 47, 60, 61, 62, 63, 124]
+
+def char_class = fn(cp) =>
+  let alpha = max(max((cp >= 65) * (cp <= 90), (cp >= 97) * (cp <= 122)), cp == 95) in
+  let digit = (cp >= 48) * (cp <= 57) in
+  let space = max(max(cp == 32, cp == 9), cp == 13) in
+  let quote = cp == 34 in
+  let hash = cp == 35 in
+  let dot = cp == 46 in
+  let op = any(fn(o) => o == cp, op_codes) in
+  alpha + digit * 2 + op * 3 + quote * 4 + hash * 5 + space * 6 + dot * 7
+
+def char_classes = map(char_class, range(128))
+
+# Token kinds: 0 plain, 1 ident, 2 number, 3 operator, 4 string,
+# 5 comment, 6 keyword.
+def highlight_kinds = [0, 1, 2, 3, 4, 5, 0, 0]
+def kind_styles = [
+  "",
+  "",
+  "\e[38;5;214m",
+  "\e[38;5;203m",
+  "\e[38;5;114m",
+  "\e[38;5;244m",
+  "\e[38;5;39m"
+]
+
+def keyword_map = foldl(fn(d, w) => put(w, 1, d), empty_dict,
+  ["def", "let", "in", "fn", "include", "include_path", "governor",
+   "if", "then", "else", "for", "while", "loop", "match", "switch",
+   "return", "true", "false", "and", "or"])
+
+# Tokenize and clip one line into a styled display cell string.
+def highlight_slice = fn(line, start, width, styled) =>
+  let end = start + width in
+  let scan = choose(start == 0, take(width + 1, line), line) in
+  let st = scan
+    |> chars
+    |> foldl(fn(st, ch) =>
+      let cp = ord(ch) in
+      let cls = at(cp, 0, char_classes) in
+      let in_comment = st.mode == 2 in
+      let in_string = st.mode == 1 in
+      let quote = cls == 4 in
+      let hash = cls == 5 in
+      let closing = in_string * (1 - st.escape) * quote in
+      let hash_open = (1 - in_string) * (1 - in_comment) * hash in
+      let open_string = (1 - in_string) * (1 - in_comment) * quote in
+      let comment = max(in_comment, hash_open) in
+      let next_mode = comment * 2 + (1 - comment) * max(in_string * (1 - closing), open_string) in
+      let next_escape = in_string * (1 - st.escape) * (ch == "\\") in
+      let code_kind = at(cls, 0, highlight_kinds)
+        + (cls == 2) * (st.cur_kind == 1)
+        + (cls == 7) * (st.cur_kind == 2) * 2 in
+      let kind = 5 * comment + (1 - comment) * (4 * in_string + (1 - in_string) * code_kind) in
+      let same = st.cur_kind == kind in
+      let tab = ch == "\t" in
+      let cw = ord(at(cp, "1", width_table)) - 48 in
+      let w = tab * (4 - (st.col % 4)) + (1 - tab) * cw in
+      let before = st.col in
+      let after = before + w in
+      let cells = max(0, min(after, end) - max(before, start)) in
+      let whole = (w > 0) * (cells == w) in
+      let zero = (w == 0) * (before > start) * (before <= end) in
+      let visible = cells > 0 in
+      let src = choose(tab, take(w, spaces_big), ch) in
+      let piece = choose(whole, src,
+        choose(zero, ch, choose(visible, take(cells, spaces_big), ""))) in
+      let prev_kind = choose(st.cur_kind == 1,
+        choose(get(st.word, 0, keyword_map), 6, 1), st.cur_kind) in
+      let prev_show = length(st.pending) > 0 in
+      let flushing = (1 - same) * (st.cur_kind >= 0) in
+      let emit = flushing * prev_show in
+      let code = choose(emit * styled * (prev_kind != st.style),
+        at(prev_kind, "", kind_styles), "") in
+      let pieces = choose(emit, st.pieces ++ [code, st.pending], st.pieces) in
+      let style = choose(emit, prev_kind, st.style) in
+      let pending = choose(same, st.pending ++ piece, piece) in
+      let word = choose(same,
+        choose(kind == 1, st.word ++ ch, st.word),
+        choose(kind == 1, ch, "")) in
+      {
+        pieces: pieces,
+        pending: pending,
+        word: word,
+        cur_kind: kind,
+        mode: next_mode,
+        escape: next_escape,
+        col: after,
+        used: st.used + cells,
+        style: style
+      },
+      {pieces: [], pending: "", word: "", cur_kind: -1, mode: 0,
+       escape: 0, col: 0, used: 0, style: -1}) in
+  let prev_kind = choose(st.cur_kind == 1,
+    choose(get(st.word, 0, keyword_map), 6, 1), st.cur_kind) in
+  let prev_show = length(st.pending) > 0 in
+  let code = choose(prev_show * styled * (prev_kind != st.style),
+    at(prev_kind, "", kind_styles), "") in
+  let pieces = choose(prev_show, st.pieces ++ [code, st.pending], st.pieces) in
+  let reset = choose(styled, base_style, "") in
+  join("", pieces) ++ reset ++ take(max(0, width - st.used), spaces_big)
+
+def ends_with = fn(text, suffix) =>
+  let n = length(suffix) in
+  (length(text) >= n) * (drop(length(text) - n, text) == suffix)
+
+def is_rill_path = fn(path) =>
+  max(max(ends_with(path, ".rill"), ends_with(path, ".rillh")),
+    ends_with(path, ".rillgov"))
+
+def padded = fn(width, text) =>
+  let cut = take(max(0, width), text) in
+  cut ++ spaces(width - length(cut))
+
+def pad_left = fn(width, text) =>
+  let cut = take(max(0, width), text) in
+  spaces(width - length(cut)) ++ cut
+
+def centered = fn(width, text) =>
+  let cut = take(max(0, width), text) in
+  let diff = max(0, width - length(cut)) in
+  let left = (diff - (diff % 2)) / 2 in
+  spaces(left) ++ cut ++ spaces(diff - left)
+
+def onoff = fn(value) => choose(value, "on", "off")
+
+# ---------------------------------------------------------------------------
+# Text display helpers
+# ---------------------------------------------------------------------------
+
+def display_col = fn(text, upto) =>
+  text
+    |> take(upto)
+    |> chars
+    |> foldl(fn(col, ch) =>
+      choose(ch == "\t", col + 4 - (col % 4), col + char_width(ch)), 0)
+
+def is_indent_char = fn(ch) => max(ch == " ", ch == "\t")
+
+def leading_ws = fn(line) =>
+  let st = line
+    |> chars
+    |> foldl(fn(st, ch) =>
+      choose(st.done,
+        st,
+        choose(is_indent_char(ch),
+          {done: 0, text: st.text ++ ch},
+          {done: 1, text: st.text})),
+      {done: 0, text: ""}) in
+  st.text
