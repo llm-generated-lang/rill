@@ -37,6 +37,56 @@ def spaces = fn(n) => join("", map(fn(ignored) => " ", range(max(0, n))))
 def repeat_text = fn(text, n) =>
   join("", map(fn(ignored) => text, range(max(0, n))))
 
+def char_width = fn(ch) =>
+  let cp = ord(ch) in
+  let zero = ((cp >= 768) * (cp <= 879)
+    + (cp >= 6832) * (cp <= 6911)
+    + (cp >= 7616) * (cp <= 7679)
+    + (cp >= 8203) * (cp <= 8207)
+    + (cp >= 8234) * (cp <= 8238)
+    + (cp >= 8400) * (cp <= 8447)
+    + (cp >= 65024) * (cp <= 65039)
+    + (cp >= 65056) * (cp <= 65071)
+    + (cp >= 65279) * (cp <= 65279)
+    + (cp >= 917760) * (cp <= 917999)) in
+  let wide = ((cp >= 4352) * (cp <= 4447)
+    + (cp >= 9001) * (cp <= 9002)
+    + (cp >= 11904) * (cp <= 12350)
+    + (cp >= 12353) * (cp <= 13311)
+    + (cp >= 13312) * (cp <= 19903)
+    + (cp >= 19968) * (cp <= 40959)
+    + (cp >= 40960) * (cp <= 42191)
+    + (cp >= 44032) * (cp <= 55203)
+    + (cp >= 63744) * (cp <= 64255)
+    + (cp >= 65040) * (cp <= 65049)
+    + (cp >= 65072) * (cp <= 65135)
+    + (cp >= 65280) * (cp <= 65376)
+    + (cp >= 65504) * (cp <= 65510)
+    + (cp >= 110592) * (cp <= 111359)
+    + (cp >= 127488) * (cp <= 127743)
+    + (cp >= 127744) * (cp <= 129791)
+    + (cp >= 131072) * (cp <= 262141)) in
+  choose(zero > 0, 0, choose(wide > 0, 2, 1))
+
+def display_slice = fn(text, start, width) =>
+  let st = text
+    |> chars
+    |> foldl(fn(st, ch) =>
+      let before = st.col in
+      let is_tab = ch == "\t" in
+      let w = choose(is_tab, 4 - (before % 4), char_width(ch)) in
+      let after = before + w in
+      let visible = (w > 0) * (after > start) * (before < start + width) in
+      let whole = visible * (before >= start) * (after <= start + width) in
+      let cells = choose(whole, w,
+        choose(visible, min(w, start + width - max(before, start)), 0)) in
+      let zero = (w == 0) * (before > start) * (before <= start + width) in
+      let piece = choose(whole, choose(is_tab, spaces(w), ch),
+        choose(zero, ch, choose(visible, spaces(cells), ""))) in
+      {text: st.text ++ piece, col: after, used: st.used + cells},
+      {text: "", col: 0, used: 0}) in
+  st.text ++ spaces(max(0, width - st.used))
+
 def padded = fn(width, text) =>
   let cut = take(max(0, width), text) in
   cut ++ spaces(width - length(cut))
@@ -57,23 +107,12 @@ def onoff = fn(value) => choose(value, "on", "off")
 # Text display helpers
 # ---------------------------------------------------------------------------
 
-def expand_tabs = fn(text) =>
-  let st = text
-    |> chars
-    |> foldl(fn(st, ch) =>
-      choose(ch == "\t",
-        let width = 4 - (st.col % 4) in
-        {text: st.text ++ spaces(width), col: st.col + width},
-        {text: st.text ++ ch, col: st.col + 1}),
-      {text: "", col: 0}) in
-  st.text
-
 def display_col = fn(text, upto) =>
   text
     |> take(upto)
     |> chars
     |> foldl(fn(col, ch) =>
-      choose(ch == "\t", col + 4 - (col % 4), col + 1), 0)
+      choose(ch == "\t", col + 4 - (col % 4), col + char_width(ch)), 0)
 
 def is_indent_char = fn(ch) => max(ch == " ", ch == "\t")
 
@@ -848,11 +887,11 @@ def adjust_view = fn(st, rows, cols) =>
 def body_raw = fn(st, idx, cols) =>
   let has_line = idx < length(st.lines) in
   let line = at(idx, "", st.lines) in
-  let expanded = expand_tabs(line) in
   let gutter = choose(has_line, gutter_text(st, idx),
     spaces(choose(st.line_numbers, 7, 0))) in
   let text_cols = max(1, cols - length(gutter)) in
-  padded(cols, gutter ++ take(text_cols, drop(st.left, expanded)))
+  let shown = display_slice(line, st.left, text_cols) in
+  gutter ++ shown
 
 def overlay_popup = fn(st, raw_rows, body_rows, cols) =>
   let box = box_lines(st, cols) in
@@ -879,7 +918,8 @@ def cursor_seq = fn(st, rows, cols) =>
   choose(max(st.mode == "menu", st.mode == "confirm_quit"),
     "\e[?25l",
     let cursor_row = choose(st.mode == "prompt", rows, st.row - st.top + 4) in
-    let prompt_col = length(prompt_label(st.prompt_kind, st.replace_old)) + length(st.prompt) + 1 in
+    let prompt_text = prompt_label(st.prompt_kind, st.replace_old) ++ st.prompt in
+    let prompt_col = display_col(prompt_text, length(prompt_text)) + 1 in
     let text_col = display_col(current_line(st), st.col) + gutter_width(st) in
     let cursor_col = choose(st.mode == "prompt",
       max(1, min(cols, prompt_col)),
