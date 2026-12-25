@@ -4,6 +4,9 @@ Rill is a full-screen terminal text editor written in BALL. It edits source
 files, config files, and notes. BALL source files use the `.rill` extension
 because Rill edits them.
 
+Part of [BALL](https://github.com/llm-generated-lang/ball), generated for
+the [llm-generated-lang research record](https://github.com/llm-generated-lang).
+
 Rill needs the BALL language runtime:
 https://github.com/llm-generated-lang/ball
 
